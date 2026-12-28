@@ -1,12 +1,12 @@
 class BulletJournal {
   constructor(storageKey = 'bullet-journal-data') {
     this.storageKey = storageKey;
-    this.data = this.loadFromStorage() || {
-      dailyLogs: {},
-      monthlyLogs: {},
-      yearlyLogs: {},
-      habits: {},
-      habitLogs: {}
+    const stored = this.loadFromStorage() || {};
+    this.data = {
+      dailyLogs: {}, monthlyLogs: {}, yearlyLogs: {}, habits: {}, habitLogs: {},
+      inbox: [], projects: {}, weeklyReviews: {}, ...stored,
+      inbox: stored.inbox || [], projects: stored.projects || {},
+      weeklyReviews: stored.weeklyReviews || {}
     };
   }
 
@@ -54,7 +54,10 @@ class BulletJournal {
       monthlyLogs: {},
       yearlyLogs: {},
       habits: {},
-      habitLogs: {}
+      habitLogs: {},
+      inbox: [],
+      projects: {},
+      weeklyReviews: {}
     };
     this.saveToStorage();
   }
@@ -100,6 +103,7 @@ class BulletJournal {
       };
     }
     return {
+      ...task,
       text: task.text || '',
       priority: task.priority || 'medium',
       status: task.status || 'todo',
@@ -723,6 +727,170 @@ class BulletJournal {
    */
   getAllYearlyLogs() {
     return this.data.yearlyLogs;
+  }
+
+
+  // ============ PRODUCTIVITY WORKFLOW (v1.6.0) ============
+
+  /** Set up to three tasks as the day's Most Important Tasks. */
+  setDailyPriorities(date, taskIndexes) {
+    const log = this.data.dailyLogs[date];
+    if (!log) throw new Error(\`No daily log found for \${date}\`);
+    if (!Array.isArray(taskIndexes) || taskIndexes.length > 3 ||
+        new Set(taskIndexes).size !== taskIndexes.length ||
+        taskIndexes.some(i => !Number.isInteger(i) || i < 0 || !log.tasks[i])) {
+      throw new Error('Provide up to three unique, valid task indexes');
+    }
+    log.tasks.forEach((task, index) => { task.isMIT = taskIndexes.includes(index); });
+    log.timestamp = new Date().toISOString();
+    this.saveToStorage();
+    return log;
+  }
+
+  /** Add a timebox. Clock values use 24-hour HH:mm; estimates are minutes. */
+  setTaskTimebox(date, taskIndex, timebox) {
+    const task = this.getTaskOrThrow(date, taskIndex);
+    const { start, end, estimatedMinutes } = timebox || {};
+    const pattern = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+    if ((start && !pattern.test(start)) || (end && !pattern.test(end))) {
+      throw new Error('Time values must use HH:mm (24-hour) format');
+    }
+    if (start && end && end <= start) throw new Error('Timebox end must be after start');
+    if (estimatedMinutes !== undefined &&
+        (!Number.isFinite(estimatedMinutes) || estimatedMinutes <= 0)) {
+      throw new Error('estimatedMinutes must be a positive number');
+    }
+    task.timebox = { ...(start ? { start } : {}), ...(end ? { end } : {}),
+      ...(estimatedMinutes !== undefined ? { estimatedMinutes } : {}) };
+    task.updatedAt = new Date().toISOString();
+    this.saveToStorage();
+    return task;
+  }
+
+  /** Record an actual work session. Timestamps must include an explicit timezone. */
+  addTaskTimeEntry(date, taskIndex, entry) {
+    const task = this.getTaskOrThrow(date, taskIndex);
+    const startedAt = new Date(entry?.startedAt);
+    const endedAt = new Date(entry?.endedAt);
+    if (!entry?.startedAt || !entry?.endedAt ||
+        !/(Z|[+-]\d{2}:\d{2})$/i.test(entry.startedAt) ||
+        !/(Z|[+-]\d{2}:\d{2})$/i.test(entry.endedAt) ||
+        Number.isNaN(startedAt.getTime()) || Number.isNaN(endedAt.getTime()) || endedAt <= startedAt) {
+      throw new Error('Provide valid ISO timestamps with timezone; endedAt must be later');
+    }
+    const timeEntry = { startedAt: startedAt.toISOString(), endedAt: endedAt.toISOString(),
+      durationMinutes: Math.round((endedAt - startedAt) / 60000),
+      ...(entry.note ? { note: String(entry.note) } : {}) };
+    task.timeEntries = task.timeEntries || [];
+    task.timeEntries.push(timeEntry);
+    task.updatedAt = new Date().toISOString();
+    this.saveToStorage();
+    return timeEntry;
+  }
+
+  getTaskTimeSummary(date, taskIndex) {
+    const task = this.getTaskOrThrow(date, taskIndex);
+    const actualMinutes = (task.timeEntries || []).reduce((sum, item) => sum + item.durationMinutes, 0);
+    const estimatedMinutes = task.timebox?.estimatedMinutes || 0;
+    return { estimatedMinutes, actualMinutes, differenceMinutes: actualMinutes - estimatedMinutes };
+  }
+
+  getTaskOrThrow(date, taskIndex) {
+    const log = this.data.dailyLogs[date];
+    if (!log) throw new Error(\`No daily log found for \${date}\`);
+    if (!Number.isInteger(taskIndex) || !log.tasks[taskIndex]) throw new Error(\`Task at index \${taskIndex} not found\`);
+    return log.tasks[taskIndex];
+  }
+
+  /** Capture a task before deciding when or where it belongs. */
+  addInboxTask(task) {
+    const normalized = this.normalizeTask(task);
+    const item = { id: \`inbox-\${Date.now()}-\${Math.random().toString(36).slice(2, 8)}\`,
+      ...normalized, capturedAt: new Date().toISOString() };
+    this.data.inbox.push(item);
+    this.saveToStorage();
+    return item;
+  }
+
+  getInbox() { return this.data.inbox; }
+
+  /** Move an inbox task into a dated daily log. */
+  scheduleInboxTask(taskId, date) {
+    if (!this.isValidDate(date)) throw new Error('Invalid date format. Use YYYY-MM-DD');
+    const index = this.data.inbox.findIndex(item => item.id === taskId);
+    if (index < 0) throw new Error(\`Inbox task \${taskId} not found\`);
+    if (!this.data.dailyLogs[date]) this.addDailyLog(date, {});
+    const [item] = this.data.inbox.splice(index, 1);
+    const { id, capturedAt, ...task } = item;
+    this.data.dailyLogs[date].tasks.push(task);
+    this.saveToStorage();
+    return this.data.dailyLogs[date];
+  }
+
+  createProject(projectId, projectData) {
+    if (!projectId || this.data.projects[projectId]) throw new Error('Project ID is required and must be unique');
+    if (!projectData?.name) throw new Error('Project name is required');
+    const project = { id: projectId, name: projectData.name,
+      description: projectData.description || '', status: projectData.status || 'active',
+      createdAt: new Date().toISOString() };
+    this.data.projects[projectId] = project;
+    this.saveToStorage();
+    return project;
+  }
+
+  getProject(projectId) { return this.data.projects[projectId] || null; }
+  getAllProjects() { return this.data.projects; }
+
+  assignTaskToProject(date, taskIndex, projectId) {
+    if (!this.data.projects[projectId]) throw new Error(\`Project \${projectId} not found\`);
+    const task = this.getTaskOrThrow(date, taskIndex);
+    task.projectId = projectId;
+    task.updatedAt = new Date().toISOString();
+    this.saveToStorage();
+    return task;
+  }
+
+  /** Save a weekly review. weekStart must be the Monday (YYYY-MM-DD). */
+  addWeeklyReview(weekStart, review) {
+    if (!this.isValidDate(weekStart) || new Date(\`\${weekStart}T00:00:00Z\`).getUTCDay() !== 1) {
+      throw new Error('weekStart must be a Monday in YYYY-MM-DD format');
+    }
+    const entry = { weekStart, priorities: review.priorities || [], wins: review.wins || [],
+      challenges: review.challenges || [], unfinished: review.unfinished || [],
+      nextWeek: review.nextWeek || [], reflection: review.reflection || '',
+      updatedAt: new Date().toISOString() };
+    this.data.weeklyReviews[weekStart] = entry;
+    this.saveToStorage();
+    return entry;
+  }
+
+  getWeeklyReview(weekStart) { return this.data.weeklyReviews[weekStart] || null; }
+
+  /** Export one daily log as portable Markdown. */
+  exportDailyLogMarkdown(date) {
+    const log = this.data.dailyLogs[date];
+    if (!log) throw new Error(\`No daily log found for \${date}\`);
+    const lines = [\`# \${date}\`, '', '## Most Important Tasks'];
+    const mits = log.tasks.filter(task => task.isMIT);
+    lines.push(...(mits.length ? mits.map(task => \`- [ ] \${task.text}\`) : ['- None']));
+    lines.push('', '## Tasks');
+    log.tasks.forEach(task => {
+      const mark = task.status === 'completed' ? 'x' : ' ';
+      const meta = [task.priority && \`priority:: \${task.priority}\`,
+        task.projectId && \`project:: \${task.projectId}\`].filter(Boolean).join(' | ');
+      lines.push(\`- [\${mark}] \${task.text}\${meta ? \` (\${meta})\` : ''}\`);
+      if (task.timebox) lines.push(\`  - Timebox: \${task.timebox.start || '?'}-\${task.timebox.end || '?'} (\${task.timebox.estimatedMinutes || 0} min estimated)\`);
+      if (task.timeEntries?.length) lines.push(\`  - Actual: \${task.timeEntries.reduce((sum, item) => sum + item.durationMinutes, 0)} min\`);
+    });
+    lines.push('', '## Events', ...(log.events || []).map(item => \`- \${item}\`),
+      '', '## Notes', ...(log.notes || []).map(item => \`- \${item}\`),
+      '', '## Tags', (log.tags || []).map(tag => \`#\${tag}\`).join(' '), '');
+    return lines.join('\n');
+  }
+
+  exportAllMarkdown() {
+    return Object.keys(this.data.dailyLogs).sort()
+      .map(date => this.exportDailyLogMarkdown(date)).join('\n---\n\n');
   }
 
   // ============ UTILITY METHODS ============
