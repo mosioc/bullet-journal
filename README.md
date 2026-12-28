@@ -580,3 +580,11 @@ Works in all modern browsers that support:
 - Daily, monthly, and yearly logs
 - localStorage persistence
 - Import/export functionality
+
+## Storage and backup behavior
+
+The journal stores one JSON snapshot per storage key. A write now checks that the stored snapshot has not changed since this instance loaded it. If another tab or instance has saved first, the stale instance throws instead of silently overwriting the newer journal. Reload the journal before retrying a failed conflicting write.
+
+Storage write failures are surfaced to the caller. Inbox scheduling is atomic in memory: if its storage write fails, the task remains in the inbox and the daily log is restored to its previous state.
+
+JSON backups include all collections and are the recovery format. Restore a v1.6.0 backup with v1.6.0 or a newer version; older versions do not understand the added inbox, project, and weekly-review collections and may drop them when importing. Markdown export is a convenience export of daily logs only, not a complete backup.
