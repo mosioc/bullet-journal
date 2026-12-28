@@ -22,7 +22,8 @@ class BulletJournal {
     }
     
     try {
-      const stored = localStorage.getItem(this.storageKey);
+      const stored = window.localStorage.getItem(this.storageKey);
+      this._lastSavedSnapshot = stored;
       return stored ? JSON.parse(stored) : null;
     } catch (error) {
       console.error('Error loading from storage:', error);
@@ -39,9 +40,18 @@ class BulletJournal {
     }
     
     try {
-      localStorage.setItem(this.storageKey, JSON.stringify(this.data));
+      const storage = window.localStorage;
+      const currentSnapshot = storage.getItem(this.storageKey);
+      if (currentSnapshot !== this._lastSavedSnapshot) {
+        throw new Error('Journal changed in another instance. Reload before saving to avoid overwriting newer data.');
+      }
+      const nextSnapshot = JSON.stringify(this.data);
+      storage.setItem(this.storageKey, nextSnapshot);
+      this._lastSavedSnapshot = nextSnapshot;
+      return true;
     } catch (error) {
       console.error('Error saving to storage:', error);
+      throw error;
     }
   }
 
@@ -75,9 +85,13 @@ class BulletJournal {
       throw new Error('Invalid date format. Use YYYY-MM-DD');
     }
 
+    const normalizedTasks = (entry.tasks || []).map(task => this.normalizeTask(task));
+    if (normalizedTasks.filter(task => task.isMIT === true).length > 3) {
+      throw new Error('A daily log can have at most three Most Important Tasks');
+    }
     const dailyEntry = {
       date,
-      tasks: (entry.tasks || []).map(task => this.normalizeTask(task)),
+      tasks: normalizedTasks,
       notes: entry.notes || [],
       events: entry.events || [],
       tags: entry.tags || [],
@@ -104,6 +118,9 @@ class BulletJournal {
     }
     return {
       ...task,
+      ...(Array.isArray(task.timeEntries)
+        ? { timeEntries: task.timeEntries.map(entry => ({ ...entry })) }
+        : { timeEntries: [] }),
       text: task.text || '',
       priority: task.priority || 'medium',
       status: task.status || 'todo',
@@ -133,7 +150,11 @@ class BulletJournal {
     }
 
     if (updates.tasks) {
-      updates.tasks = updates.tasks.map(task => this.normalizeTask(task));
+      const normalizedTasks = updates.tasks.map(task => this.normalizeTask(task));
+      if (normalizedTasks.filter(task => task.isMIT === true).length > 3) {
+        throw new Error('A daily log can have at most three Most Important Tasks');
+      }
+      updates = { ...updates, tasks: normalizedTasks };
     }
 
     this.data.dailyLogs[date] = {
@@ -736,12 +757,15 @@ class BulletJournal {
   setDailyPriorities(date, taskIndexes) {
     const log = this.data.dailyLogs[date];
     if (!log) throw new Error(`No daily log found for ${date}`);
-    if (!Array.isArray(taskIndexes) || taskIndexes.length > 3 ||
-        new Set(taskIndexes).size !== taskIndexes.length ||
-        taskIndexes.some(i => !Number.isInteger(i) || i < 0 || !log.tasks[i])) {
+    if (!Array.isArray(taskIndexes) || taskIndexes.length > 3) {
       throw new Error('Provide up to three unique, valid task indexes');
     }
-    log.tasks.forEach((task, index) => { task.isMIT = taskIndexes.includes(index); });
+    const indexes = [...taskIndexes];
+    if (new Set(indexes).size !== indexes.length ||
+        indexes.some(i => !Number.isInteger(i) || i < 0 || i >= log.tasks.length)) {
+      throw new Error('Provide up to three unique, valid task indexes');
+    }
+    log.tasks.forEach((task, index) => { task.isMIT = indexes.includes(index); });
     log.timestamp = new Date().toISOString();
     this.saveToStorage();
     return log;
@@ -770,14 +794,22 @@ class BulletJournal {
   /** Record an actual work session. Timestamps must include an explicit timezone. */
   addTaskTimeEntry(date, taskIndex, entry) {
     const task = this.getTaskOrThrow(date, taskIndex);
-    const startedAt = new Date(entry?.startedAt);
-    const endedAt = new Date(entry?.endedAt);
-    if (!entry?.startedAt || !entry?.endedAt ||
-        !/(Z|[+-]\d{2}:\d{2})$/i.test(entry.startedAt) ||
-        !/(Z|[+-]\d{2}:\d{2})$/i.test(entry.endedAt) ||
-        Number.isNaN(startedAt.getTime()) || Number.isNaN(endedAt.getTime()) || endedAt <= startedAt) {
-      throw new Error('Provide valid ISO timestamps with timezone; endedAt must be later');
+    const isValidTimestamp = value => {
+      if (typeof value !== 'string') return false;
+      const match = /^(\d{4})-(\d{2})-(\d{2})T([01]\d|2[0-3]):([0-5]\d):([0-5]\d)(\.\d{1,3})?(Z|[+-](?:0\d|1[0-4]):[0-5]\d)$/.exec(value);
+      if (!match) return false;
+      const [, year, month, day] = match;
+      const calendarDate = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day)));
+      return calendarDate.getUTCFullYear() === Number(year) &&
+        calendarDate.getUTCMonth() === Number(month) - 1 &&
+        calendarDate.getUTCDate() === Number(day) && !Number.isNaN(Date.parse(value));
+    };
+    if (!isValidTimestamp(entry?.startedAt) || !isValidTimestamp(entry?.endedAt)) {
+      throw new Error('Provide valid ISO timestamps with timezone');
     }
+    const startedAt = new Date(entry.startedAt);
+    const endedAt = new Date(entry.endedAt);
+    if (endedAt <= startedAt) throw new Error('endedAt must be later than startedAt');
     const timeEntry = { startedAt: startedAt.toISOString(), endedAt: endedAt.toISOString(),
       durationMinutes: Math.round((endedAt - startedAt) / 60000),
       ...(entry.note ? { note: String(entry.note) } : {}) };
@@ -805,8 +837,9 @@ class BulletJournal {
   /** Capture a task before deciding when or where it belongs. */
   addInboxTask(task) {
     const normalized = this.normalizeTask(task);
-    const item = { id: `inbox-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-      ...normalized, capturedAt: new Date().toISOString() };
+    const item = { ...normalized,
+      id: `inbox-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      capturedAt: new Date().toISOString() };
     this.data.inbox.push(item);
     this.saveToStorage();
     return item;
@@ -819,30 +852,45 @@ class BulletJournal {
     if (!this.isValidDate(date)) throw new Error('Invalid date format. Use YYYY-MM-DD');
     const index = this.data.inbox.findIndex(item => item.id === taskId);
     if (index < 0) throw new Error(`Inbox task ${taskId} not found`);
-    if (!this.data.dailyLogs[date]) this.addDailyLog(date, {});
-    const [item] = this.data.inbox.splice(index, 1);
+    const item = this.data.inbox[index];
     const { id, capturedAt, ...task } = item;
-    this.data.dailyLogs[date].tasks.push(task);
-    this.saveToStorage();
-    return this.data.dailyLogs[date];
+    const existingLog = this.data.dailyLogs[date];
+    const nextLog = existingLog
+      ? { ...existingLog, tasks: [...existingLog.tasks, this.normalizeTask(task)], timestamp: new Date().toISOString() }
+      : { date, tasks: [this.normalizeTask(task)], notes: [], events: [], tags: [], timestamp: new Date().toISOString() };
+    const previousInbox = this.data.inbox;
+    const previousLog = existingLog;
+    this.data.inbox = previousInbox.filter((_, itemIndex) => itemIndex !== index);
+    this.data.dailyLogs[date] = nextLog;
+    try {
+      this.saveToStorage();
+    } catch (error) {
+      this.data.inbox = previousInbox;
+      if (previousLog) this.data.dailyLogs[date] = previousLog;
+      else delete this.data.dailyLogs[date];
+      throw error;
+    }
+    return nextLog;
   }
 
   createProject(projectId, projectData) {
-    if (!projectId || this.data.projects[projectId]) throw new Error('Project ID is required and must be unique');
+    if (!projectId || Object.hasOwn(this.data.projects, projectId)) throw new Error('Project ID is required and must be unique');
     if (!projectData?.name) throw new Error('Project name is required');
     const project = { id: projectId, name: projectData.name,
       description: projectData.description || '', status: projectData.status || 'active',
       createdAt: new Date().toISOString() };
-    this.data.projects[projectId] = project;
+    Object.defineProperty(this.data.projects, projectId, {
+      value: project, enumerable: true, configurable: true, writable: true
+    });
     this.saveToStorage();
     return project;
   }
 
-  getProject(projectId) { return this.data.projects[projectId] || null; }
+  getProject(projectId) { return Object.hasOwn(this.data.projects, projectId) ? this.data.projects[projectId] : null; }
   getAllProjects() { return this.data.projects; }
 
   assignTaskToProject(date, taskIndex, projectId) {
-    if (!this.data.projects[projectId]) throw new Error(`Project ${projectId} not found`);
+    if (!Object.hasOwn(this.data.projects, projectId)) throw new Error(`Project ${projectId} not found`);
     const task = this.getTaskOrThrow(date, taskIndex);
     task.projectId = projectId;
     task.updatedAt = new Date().toISOString();
@@ -872,15 +920,21 @@ class BulletJournal {
     if (!log) throw new Error(`No daily log found for ${date}`);
     const lines = [`# ${date}`, '', '## Most Important Tasks'];
     const mits = log.tasks.filter(task => task.isMIT);
-    lines.push(...(mits.length ? mits.map(task => `- [ ] ${task.text}`) : ['- None']));
+    lines.push(...(mits.length ? mits.map(task =>
+      `- [${task.status === 'completed' ? 'x' : ' '}] ${task.text}`) : ['- None']));
     lines.push('', '## Tasks');
     log.tasks.forEach(task => {
       const mark = task.status === 'completed' ? 'x' : ' ';
       const meta = [task.priority && `priority:: ${task.priority}`,
-        task.projectId && `project:: ${task.projectId}`].filter(Boolean).join(' | ');
+        task.projectId && `project:: ${task.projectId}`,
+        task.status && task.status !== 'todo' && `status:: ${task.status}`].filter(Boolean).join(' | ');
       lines.push(`- [${mark}] ${task.text}${meta ? ` (${meta})` : ''}`);
       if (task.timebox) lines.push(`  - Timebox: ${task.timebox.start || '?'}-${task.timebox.end || '?'} (${task.timebox.estimatedMinutes || 0} min estimated)`);
-      if (task.timeEntries?.length) lines.push(`  - Actual: ${task.timeEntries.reduce((sum, item) => sum + item.durationMinutes, 0)} min`);
+      if (Array.isArray(task.timeEntries) && task.timeEntries.length) {
+        const actualMinutes = task.timeEntries.reduce((sum, item) =>
+          sum + (Number.isFinite(item?.durationMinutes) ? item.durationMinutes : 0), 0);
+        lines.push(`  - Actual: ${actualMinutes} min`);
+      }
     });
     lines.push('', '## Events', ...(log.events || []).map(item => `- ${item}`),
       '', '## Notes', ...(log.notes || []).map(item => `- ${item}`),
