@@ -142,9 +142,9 @@ test('Markdown exports retain task states and MIT completion', () => {
     { text: 'Cancelled', status: 'cancelled' }
   ] });
   const md = j.exportDailyLogMarkdown('2026-12-28');
-  assert.match(md, /Most Important Tasks\\n- \\[x\\] Done/);
-  assert.match(md, /Working \\(priority:: medium \\| status:: in-progress\\)/);
-  assert.match(md, /Cancelled \\(priority:: medium \\| status:: cancelled\\)/);
+  assert.ok(md.includes('## Most Important Tasks\n- [x] Done'));
+  assert.ok(md.includes('Working (priority:: medium | status:: in-progress)'));
+  assert.ok(md.includes('Cancelled (priority:: medium | status:: cancelled)'));
 });
 
 test('rejects conflicting writes from stale journal instances', () => {
