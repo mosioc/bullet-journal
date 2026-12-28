@@ -14,6 +14,9 @@
 ### Compatibility
 - Existing v1.5.0 data is retained; missing collections are initialized on load.
 - Existing APIs and storage key remain unchanged.
+- Stale instances now fail writes rather than overwriting a newer stored snapshot; storage write failures are surfaced.
+- Inbox scheduling rolls back its in-memory changes if persistence fails.
+- JSON backups retain all v1.6.0 collections; restore them with v1.6.0 or newer.
 - No runtime dependencies added.
 
 ## [1.5.0]
