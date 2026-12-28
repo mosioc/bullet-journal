@@ -1,16 +1,31 @@
 {
   "name": "@mosioc/bullet-journal",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "type": "module",
-  "description": "A simple bullet journal library for managing daily, monthly, and yearly logs with habit tracking, tags, and priority management",
+  "description": "A lightweight Bullet Journal and personal productivity library with task inbox, MIT priorities, timeboxing, time tracking, projects, habits, and Markdown export",
   "main": "dist/index.js",
   "module": "dist/index.esm.js",
   "types": "dist/index.d.ts",
   "scripts": {
     "build": "rollup -c",
-    "prepublishOnly": "npm run build"
+    "prepublishOnly": "npm run build",
+    "test": "node --test"
   },
-  "keywords": ["bullet-journal", "logging", "productivity", "habits", "tags", "tasks"],
+  "keywords": [
+    "bullet-journal",
+    "logging",
+    "productivity",
+    "habits",
+    "tags",
+    "tasks",
+    "timeboxing",
+    "time-tracking",
+    "weekly-review",
+    "markdown",
+    "obsidian",
+    "task-inbox",
+    "projects"
+  ],
   "author": "mosioc",
   "license": "MIT",
   "repository": {
@@ -19,5 +34,11 @@
   },
   "publishConfig": {
     "registry": "https://npm.pkg.github.com"
+  },
+  "devDependencies": {
+    "@rollup/plugin-commonjs": "^29.0.0",
+    "@rollup/plugin-node-resolve": "^16.0.3",
+    "@rollup/plugin-terser": "^0.4.4",
+    "rollup": "^4.53.2"
   }
 }

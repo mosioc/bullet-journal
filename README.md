@@ -48,6 +48,79 @@ npm install @mosioc/bullet-journal
 **Task Status** - Track task progress through different states
 **Search** - Search across all entries
 
+
+## Productivity workflow (v1.6.0)
+
+This release adds a lightweight layer for daily priorities, timeboxing, actual-time tracking, task capture, projects, weekly reviews, and Markdown portability. It is designed to complement a PKM application, not replace one.
+
+### Daily priorities (MIT)
+
+```javascript
+journal.addDailyLog('2026-12-28', { tasks: ['Finish report', 'Review PR', 'Study', 'Email team'] });
+journal.setDailyPriorities('2026-12-28', [0, 1, 2]); // Up to three task indexes
+```
+
+### Timeboxing and actual time
+
+```javascript
+journal.setTaskTimebox('2026-12-28', 0, {
+  start: '09:00', end: '10:30', estimatedMinutes: 90
+});
+journal.addTaskTimeEntry('2026-12-28', 0, {
+  startedAt: '2026-12-28T09:05:00Z',
+  endedAt: '2026-12-28T10:20:00Z',
+  note: 'Focused session'
+});
+journal.getTaskTimeSummary('2026-12-28', 0);
+// { estimatedMinutes: 90, actualMinutes: 75, differenceMinutes: -15 }
+```
+
+Time-entry timestamps must be ISO timestamps with an explicit timezone. Timebox clock values use 24-hour HH:mm.
+
+### Task inbox and scheduling
+
+```javascript
+const captured = journal.addInboxTask('Look into the new idea');
+journal.scheduleInboxTask(captured.id, '2026-12-29');
+```
+
+### Projects and weekly reviews
+
+```javascript
+journal.createProject('website', { name: 'Personal website' });
+journal.assignTaskToProject('2026-12-29', 0, 'website');
+
+// The week key must be a Monday.
+journal.addWeeklyReview('2026-12-28', {
+  wins: ['Completed milestone'],
+  challenges: ['Review took longer than expected'],
+  unfinished: ['Polish documentation'],
+  nextWeek: ['Publish release'],
+  reflection: 'Protect more uninterrupted time.'
+});
+```
+
+### Markdown export
+
+```javascript
+const dailyNote = journal.exportDailyLogMarkdown('2026-12-28');
+const completeJournal = journal.exportAllMarkdown();
+```
+
+These return ordinary Markdown suitable for Obsidian, Markdown-based Logseq workflows, Git, and other text editors.
+
+### New API methods
+
+- `setDailyPriorities(date, taskIndexes)`
+- `setTaskTimebox(date, taskIndex, timebox)`
+- `addTaskTimeEntry(date, taskIndex, entry)` and `getTaskTimeSummary(date, taskIndex)`
+- `addInboxTask(task)`, `getInbox()`, `scheduleInboxTask(taskId, date)`
+- `createProject(projectId, projectData)`, `getProject(projectId)`, `getAllProjects()`, `assignTaskToProject(date, taskIndex, projectId)`
+- `addWeeklyReview(weekStart, review)`, `getWeeklyReview(weekStart)`
+- `exportDailyLogMarkdown(date)`, `exportAllMarkdown()`
+
+Run `npm test` and `npm run build` to verify the package.
+
 ## Quick Start
 
 ```javascript
@@ -507,3 +580,11 @@ Works in all modern browsers that support:
 - Daily, monthly, and yearly logs
 - localStorage persistence
 - Import/export functionality
+
+## Storage and backup behavior
+
+The journal stores one JSON snapshot per storage key. A write now checks that the stored snapshot has not changed since this instance loaded it. If another tab or instance has saved first, the stale instance throws instead of silently overwriting the newer journal. Reload the journal before retrying a failed conflicting write.
+
+Storage write failures are surfaced to the caller. Inbox scheduling is atomic in memory: if its storage write fails, the task remains in the inbox and the daily log is restored to its previous state.
+
+JSON backups include all collections and are the recovery format. Restore a v1.6.0 backup with v1.6.0 or a newer version; older versions do not understand the added inbox, project, and weekly-review collections and may drop them when importing. Markdown export is a convenience export of daily logs only, not a complete backup.
