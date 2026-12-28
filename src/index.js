@@ -735,7 +735,7 @@ class BulletJournal {
   /** Set up to three tasks as the day's Most Important Tasks. */
   setDailyPriorities(date, taskIndexes) {
     const log = this.data.dailyLogs[date];
-    if (!log) throw new Error(\`No daily log found for \${date}\`);
+    if (!log) throw new Error(`No daily log found for ${date}`);
     if (!Array.isArray(taskIndexes) || taskIndexes.length > 3 ||
         new Set(taskIndexes).size !== taskIndexes.length ||
         taskIndexes.some(i => !Number.isInteger(i) || i < 0 || !log.tasks[i])) {
@@ -797,15 +797,15 @@ class BulletJournal {
 
   getTaskOrThrow(date, taskIndex) {
     const log = this.data.dailyLogs[date];
-    if (!log) throw new Error(\`No daily log found for \${date}\`);
-    if (!Number.isInteger(taskIndex) || !log.tasks[taskIndex]) throw new Error(\`Task at index \${taskIndex} not found\`);
+    if (!log) throw new Error(`No daily log found for ${date}`);
+    if (!Number.isInteger(taskIndex) || !log.tasks[taskIndex]) throw new Error(`Task at index ${taskIndex} not found`);
     return log.tasks[taskIndex];
   }
 
   /** Capture a task before deciding when or where it belongs. */
   addInboxTask(task) {
     const normalized = this.normalizeTask(task);
-    const item = { id: \`inbox-\${Date.now()}-\${Math.random().toString(36).slice(2, 8)}\`,
+    const item = { id: `inbox-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       ...normalized, capturedAt: new Date().toISOString() };
     this.data.inbox.push(item);
     this.saveToStorage();
@@ -818,7 +818,7 @@ class BulletJournal {
   scheduleInboxTask(taskId, date) {
     if (!this.isValidDate(date)) throw new Error('Invalid date format. Use YYYY-MM-DD');
     const index = this.data.inbox.findIndex(item => item.id === taskId);
-    if (index < 0) throw new Error(\`Inbox task \${taskId} not found\`);
+    if (index < 0) throw new Error(`Inbox task ${taskId} not found`);
     if (!this.data.dailyLogs[date]) this.addDailyLog(date, {});
     const [item] = this.data.inbox.splice(index, 1);
     const { id, capturedAt, ...task } = item;
@@ -842,7 +842,7 @@ class BulletJournal {
   getAllProjects() { return this.data.projects; }
 
   assignTaskToProject(date, taskIndex, projectId) {
-    if (!this.data.projects[projectId]) throw new Error(\`Project \${projectId} not found\`);
+    if (!this.data.projects[projectId]) throw new Error(`Project ${projectId} not found`);
     const task = this.getTaskOrThrow(date, taskIndex);
     task.projectId = projectId;
     task.updatedAt = new Date().toISOString();
@@ -852,7 +852,7 @@ class BulletJournal {
 
   /** Save a weekly review. weekStart must be the Monday (YYYY-MM-DD). */
   addWeeklyReview(weekStart, review) {
-    if (!this.isValidDate(weekStart) || new Date(\`\${weekStart}T00:00:00Z\`).getUTCDay() !== 1) {
+    if (!this.isValidDate(weekStart) || new Date(`${weekStart}T00:00:00Z`).getUTCDay() !== 1) {
       throw new Error('weekStart must be a Monday in YYYY-MM-DD format');
     }
     const entry = { weekStart, priorities: review.priorities || [], wins: review.wins || [],
@@ -869,22 +869,22 @@ class BulletJournal {
   /** Export one daily log as portable Markdown. */
   exportDailyLogMarkdown(date) {
     const log = this.data.dailyLogs[date];
-    if (!log) throw new Error(\`No daily log found for \${date}\`);
-    const lines = [\`# \${date}\`, '', '## Most Important Tasks'];
+    if (!log) throw new Error(`No daily log found for ${date}`);
+    const lines = [`# ${date}`, '', '## Most Important Tasks'];
     const mits = log.tasks.filter(task => task.isMIT);
-    lines.push(...(mits.length ? mits.map(task => \`- [ ] \${task.text}\`) : ['- None']));
+    lines.push(...(mits.length ? mits.map(task => `- [ ] ${task.text}`) : ['- None']));
     lines.push('', '## Tasks');
     log.tasks.forEach(task => {
       const mark = task.status === 'completed' ? 'x' : ' ';
-      const meta = [task.priority && \`priority:: \${task.priority}\`,
-        task.projectId && \`project:: \${task.projectId}\`].filter(Boolean).join(' | ');
-      lines.push(\`- [\${mark}] \${task.text}\${meta ? \` (\${meta})\` : ''}\`);
-      if (task.timebox) lines.push(\`  - Timebox: \${task.timebox.start || '?'}-\${task.timebox.end || '?'} (\${task.timebox.estimatedMinutes || 0} min estimated)\`);
-      if (task.timeEntries?.length) lines.push(\`  - Actual: \${task.timeEntries.reduce((sum, item) => sum + item.durationMinutes, 0)} min\`);
+      const meta = [task.priority && `priority:: ${task.priority}`,
+        task.projectId && `project:: ${task.projectId}`].filter(Boolean).join(' | ');
+      lines.push(`- [${mark}] ${task.text}${meta ? ` (${meta})` : ''}`);
+      if (task.timebox) lines.push(`  - Timebox: ${task.timebox.start || '?'}-${task.timebox.end || '?'} (${task.timebox.estimatedMinutes || 0} min estimated)`);
+      if (task.timeEntries?.length) lines.push(`  - Actual: ${task.timeEntries.reduce((sum, item) => sum + item.durationMinutes, 0)} min`);
     });
-    lines.push('', '## Events', ...(log.events || []).map(item => \`- \${item}\`),
-      '', '## Notes', ...(log.notes || []).map(item => \`- \${item}\`),
-      '', '## Tags', (log.tags || []).map(tag => \`#\${tag}\`).join(' '), '');
+    lines.push('', '## Events', ...(log.events || []).map(item => `- ${item}`),
+      '', '## Notes', ...(log.notes || []).map(item => `- ${item}`),
+      '', '## Tags', (log.tags || []).map(tag => `#${tag}`).join(' '), '');
     return lines.join('\n');
   }
 
@@ -901,7 +901,9 @@ class BulletJournal {
    * @returns {boolean} True if valid
    */
   isValidDate(date) {
-    return /^\d{4}-\d{2}-\d{2}$/.test(date);
+    if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return false;
+    const parsed = new Date(`${date}T00:00:00Z`);
+    return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === date;
   }
 
   /**
@@ -942,7 +944,10 @@ class BulletJournal {
         monthlyLogs: parsed.monthlyLogs || {},
         yearlyLogs: parsed.yearlyLogs || {},
         habits: parsed.habits || {},
-        habitLogs: parsed.habitLogs || {}
+        habitLogs: parsed.habitLogs || {},
+        inbox: parsed.inbox || [],
+        projects: parsed.projects || {},
+        weeklyReviews: parsed.weeklyReviews || {}
       };
       this.saveToStorage();
     } catch (error) {
