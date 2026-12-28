@@ -9,7 +9,7 @@
 - A capture-first task inbox and scheduling into daily logs.
 - Lightweight project records and task-to-project assignment.
 - Weekly review records keyed by Monday's date.
-- Markdown export for daily logs and complete journals, compatible with Obsidian and other Markdown tools.
+- Markdown export for individual daily logs and all daily logs, compatible with Obsidian and other Markdown tools.
 
 ### Compatibility
 - Existing v1.5.0 data is retained; missing collections are initialized on load.
